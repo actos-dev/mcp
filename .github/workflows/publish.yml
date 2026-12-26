@@ -1,0 +1,39 @@
+# Publish @actos-dev/mcp to npm via manual workflow_dispatch.
+# NPM_TOKEN repository secret is required.
+
+name: Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run only (npm pack, do not publish)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: npm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+          registry-url: "https://registry.npmjs.org"
+
+      - run: npm ci
+
+      - name: Verify build and tarball
+        run: npm run typecheck && npm run lint && npm test && npm run build && node scripts/check-publish.mjs && npm pack --dry-run
+
+      - name: Publish to npm
+        if: github.event.inputs.dry_run == 'false'
+        run: npm publish --access=public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
