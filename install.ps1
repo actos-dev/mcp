@@ -33,8 +33,17 @@ function Invoke-Step {
   param([string[]]$Cmd)
   if ($DryRun) {
     Write-Host "[dry-run] $($Cmd -join ' ')"
+    return
+  }
+  $Exe = $Cmd[0]
+  if ($Cmd.Length -gt 1) {
+    $Rest = $Cmd[1..($Cmd.Length - 1)]
+    & $Exe @Rest
   } else {
-    & $Cmd[0] $Cmd[1..($Cmd.Length - 1)]
+    & $Exe
+  }
+  if ($LASTEXITCODE -ne 0) {
+    throw "Command failed with exit code $LASTEXITCODE: $($Cmd -join ' ')"
   }
 }
 

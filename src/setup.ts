@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
 import { applyEdits, modify, parse as parseJsonc } from "jsonc-parser";
-import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+import { parse as parseToml } from "smol-toml";
 import { whichSync } from "./utils.js";
 
 export type AgentId =
@@ -327,8 +327,9 @@ export function buildServerCommand(options: SetupOptions = {}): ServerCommandSpe
     return { command: resolved, args: extraArgs };
   }
 
+  const targetOs = options.os ?? platform();
   return {
-    command: "npx",
+    command: targetOs === "win32" ? "npx.cmd" : "npx",
     args: ["-y", "@actos-dev/mcp", ...extraArgs],
   };
 }
@@ -412,7 +413,29 @@ function deepGet(obj: unknown, path: string[]): unknown {
 }
 
 function stableEqual(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  if (Object.is(a, b)) {
+    return true;
+  }
+  if (typeof a !== typeof b || a === null || b === null) {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    return a.every((item, idx) => stableEqual(item, b[idx]));
+  }
+  if (typeof a === "object" && typeof b === "object") {
+    const objA = a as Record<string, unknown>;
+    const objB = b as Record<string, unknown>;
+    const keysA = Object.keys(objA).sort();
+    const keysB = Object.keys(objB).sort();
+    if (keysA.length !== keysB.length) {
+      return false;
+    }
+    return keysA.every((key, idx) => key === keysB[idx] && stableEqual(objA[key], objB[key]));
+  }
+  return false;
 }
 
 const JSONC_FORMATTING = {
@@ -477,6 +500,60 @@ function patchJsonContent(
   };
 }
 
+function formatTomlBlock(cmd: ServerCommandSpec): string {
+  const argsList = cmd.args.map((a) => JSON.stringify(a)).join(", ");
+  return `[mcp_servers.${SERVER_ENTRY_NAME}]\ncommand = ${JSON.stringify(cmd.command)}\nargs = [${argsList}]`;
+}
+
+function normalizeTableHeader(line: string): string | null {
+  const match = /^\s*\[\[?\s*([^[\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line);
+  if (!match?.[1]) {
+    return null;
+  }
+  return match[1]
+    .split(".")
+    .map((part) => part.trim().replace(/^["']|["']$/g, ""))
+    .join(".");
+}
+
+function isActosServerTable(header: string): boolean {
+  return (
+    header === `mcp_servers.${SERVER_ENTRY_NAME}` ||
+    header.startsWith(`mcp_servers.${SERVER_ENTRY_NAME}.`)
+  );
+}
+
+function pruneEmptyMcpServersHeader(lines: string[]): string[] {
+  const hasAnySubtable = lines.some((line) => {
+    const h = normalizeTableHeader(line);
+    return h?.startsWith("mcp_servers.");
+  });
+  if (hasAnySubtable) {
+    return lines;
+  }
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? "";
+    if (normalizeTableHeader(line) !== "mcp_servers") {
+      continue;
+    }
+    let end = i + 1;
+    while (end < lines.length && normalizeTableHeader(lines[end] ?? "") === null) {
+      end += 1;
+    }
+    const bodyLines = lines.slice(i + 1, end);
+    const hasContent = bodyLines.some((l) => {
+      const trimmed = l.trim();
+      return trimmed.length > 0 && !trimmed.startsWith("#");
+    });
+    if (!hasContent) {
+      const commentLines = bodyLines.filter((l) => l.trim().startsWith("#"));
+      return [...lines.slice(0, i), ...commentLines, ...lines.slice(end)];
+    }
+  }
+  return lines;
+}
+
 function patchTomlContent(
   raw: string,
   cmd: ServerCommandSpec,
@@ -485,7 +562,7 @@ function patchTomlContent(
   const doc = raw.trim() ? (parseToml(raw) as Record<string, unknown>) : {};
   const servers =
     doc.mcp_servers && typeof doc.mcp_servers === "object" && !Array.isArray(doc.mcp_servers)
-      ? ({ ...(doc.mcp_servers as Record<string, unknown>) } as Record<string, unknown>)
+      ? (doc.mcp_servers as Record<string, unknown>)
       : {};
   const currentEntry = servers[SERVER_ENTRY_NAME];
   const existed = currentEntry !== undefined;
@@ -494,10 +571,40 @@ function patchTomlContent(
     if (!existed) {
       return { next: raw, changed: false, existed: false };
     }
-    delete servers[SERVER_ENTRY_NAME];
-    doc.mcp_servers = servers;
-    const serialized = `${stringifyToml(doc).trimEnd()}\n`;
-    return { next: serialized, changed: true, existed: true };
+
+    const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+    const lines = raw.split(/\r?\n/);
+    const kept: string[] = [];
+    let skippingSection = false;
+    let inMcpServersTable = false;
+
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i] ?? "";
+      const header = normalizeTableHeader(line);
+      if (header !== null) {
+        skippingSection = isActosServerTable(header);
+        inMcpServersTable = header === "mcp_servers";
+        if (!skippingSection) {
+          kept.push(line);
+        }
+        continue;
+      }
+      if (skippingSection) {
+        continue;
+      }
+      if (inMcpServersTable && new RegExp(`^\\s*["']?${SERVER_ENTRY_NAME}["']?\\s*=`).test(line)) {
+        continue;
+      }
+      kept.push(line);
+    }
+
+    const pruned = pruneEmptyMcpServersHeader(kept);
+    const joined = pruned
+      .join(eol)
+      .replace(/(\r?\n){3,}/g, `${eol}${eol}`)
+      .trimEnd();
+    const next = joined.length > 0 ? `${joined}${eol}` : "";
+    return { next, changed: true, existed: true };
   }
 
   const entry = {
@@ -509,10 +616,65 @@ function patchTomlContent(
     return { next: raw, changed: false, existed };
   }
 
-  servers[SERVER_ENTRY_NAME] = entry;
-  doc.mcp_servers = servers;
-  const serialized = `${stringifyToml(doc).trimEnd()}\n`;
-  return { next: serialized, changed: true, existed };
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const blockLines = formatTomlBlock(cmd).split("\n");
+
+  if (!raw.trim()) {
+    return { next: `${blockLines.join(eol)}${eol}`, changed: true, existed };
+  }
+
+  const lines = raw.split(/\r?\n/);
+  let replaceStart = -1;
+  let replaceEnd = -1;
+  let inSkipping = false;
+  let inMcpServersTable = false;
+  const output: string[] = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? "";
+    const header = normalizeTableHeader(line);
+    if (header !== null) {
+      if (isActosServerTable(header)) {
+        if (replaceStart === -1) {
+          replaceStart = output.length;
+          replaceEnd = output.length;
+        }
+        inSkipping = true;
+        inMcpServersTable = false;
+        continue;
+      }
+      inSkipping = false;
+      inMcpServersTable = header === "mcp_servers";
+      output.push(line);
+      continue;
+    }
+    if (inSkipping) {
+      continue;
+    }
+    if (inMcpServersTable && new RegExp(`^\\s*["']?${SERVER_ENTRY_NAME}["']?\\s*=`).test(line)) {
+      continue;
+    }
+    output.push(line);
+  }
+
+  if (replaceStart !== -1 && replaceEnd !== -1) {
+    // Preserve blank separator line after replaced section if next line starts a new table
+    const nextLine = output[replaceStart];
+    const insertLines =
+      nextLine !== undefined && normalizeTableHeader(nextLine) !== null
+        ? [...blockLines, ""]
+        : blockLines;
+    output.splice(replaceStart, 0, ...insertLines);
+    const joined = output.join(eol).trimEnd();
+    return { next: `${joined}${eol}`, changed: true, existed };
+  }
+
+  const trimmed = output.join(eol).trimEnd();
+  const next =
+    trimmed.length > 0
+      ? `${trimmed}${eol}${eol}${blockLines.join(eol)}${eol}`
+      : `${blockLines.join(eol)}${eol}`;
+  return { next, changed: true, existed };
 }
 
 export function detectAgents(
@@ -649,7 +811,19 @@ export function runSetup(options: SetupOptions = {}): AgentSetupResult[] {
 
       let backupPath: string | undefined;
       if (exists) {
-        backupPath = `${path}.bak`;
+        const primaryBackup = `${path}.bak`;
+        if (!existsSync(primaryBackup)) {
+          backupPath = primaryBackup;
+        } else {
+          const ts = new Date().toISOString().replace(/[:.]/g, "-");
+          let candidate = `${path}.${ts}.bak`;
+          let seq = 1;
+          while (existsSync(candidate)) {
+            candidate = `${path}.${ts}-${seq}.bak`;
+            seq += 1;
+          }
+          backupPath = candidate;
+        }
         copyFileSync(path, backupPath);
       }
 

@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { type ActosClientContext, normalizeFields, runTool } from "../client.js";
+import { type ActosClientContext, LocalToolError, normalizeFields, runTool } from "../client.js";
 
 const READ_ANNOTATIONS = {
   readOnlyHint: true,
@@ -211,10 +211,15 @@ export function registerReadTools(server: McpServer, ctx: ActosClientContext): v
     async (args) =>
       runTool(ctx, { untrustedContent: true }, async () => {
         if (!args.post_id && !args.username) {
-          throw new Error("Provide either `post_id` or `username`.");
+          throw new LocalToolError(
+            "VALIDATION_FAILED",
+            "Provide either `post_id` or `username`.",
+            "Specify `post_id` (`c_...`) for a post comment tree, or `username` for an actor's flat comment list.",
+            400,
+          );
         }
         if (args.post_id) {
-          const comments = await ctx.sdk.comments.list(args.post_id, {
+          const page = await ctx.sdk.comments.listPage(args.post_id, {
             sort: args.sort,
             depth: args.depth,
             parent: args.parent,
@@ -222,7 +227,7 @@ export function registerReadTools(server: McpServer, ctx: ActosClientContext): v
             limit: args.limit,
             bodyHtml: args.body_html,
           });
-          return { post_id: args.post_id, comments };
+          return { post_id: args.post_id, comments: page.items, next_cursor: page.nextCursor };
         }
         const page = await ctx.sdk.actors.comments(args.username as string, {
           cursor: args.cursor,

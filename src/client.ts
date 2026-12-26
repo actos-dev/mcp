@@ -74,7 +74,10 @@ export class ActosClientContext {
     this.config = config;
     this.currentApiKey = config.apiKey;
     this.client = new Actos({
-      apiKey: config.apiKey,
+      // Use "" rather than null: @actos-dev/actos Transport uses `??`, so null
+      // still falls back to process.env.ACTOS_API_KEY while "" disables both
+      // env fallback and the Authorization header.
+      apiKey: config.apiKey ?? "",
       baseUrl: config.apiUrl,
       userAgent: `actos-mcp/${VERSION}`,
       fetch: options?.fetch,

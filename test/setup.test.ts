@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { parse as parseJsonc } from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
 import { afterEach, describe, expect, it } from "vitest";
-import { AGENT_SPECS, runSetup } from "../src/setup.js";
+import { AGENT_SPECS, buildServerCommand, runSetup } from "../src/setup.js";
 
 const tempDirs: string[] = [];
 
@@ -191,5 +191,118 @@ describe("setup", () => {
     expect(results[0]?.preview).toContain("--profile");
     expect(results[0]?.preview).toContain("--read-only");
     expect(existsSync(join(home, ".claude.json"))).toBe(false);
+  });
+
+  it("preserves TOML comments, blank lines, and key ordering across install/update/uninstall", () => {
+    const home = makeTempDir();
+    const codexDir = join(home, ".codex");
+    mkdirSync(codexDir, { recursive: true });
+    const codexPath = join(codexDir, "config.toml");
+    const original = [
+      "# Top-level user comment",
+      'model = "gpt-5"',
+      'approval_policy = "on-request"',
+      "",
+      "[mcp_servers]",
+      "# Another comment",
+      "",
+      "[mcp_servers.other]",
+      'command = "other-mcp"',
+      'args = ["--flag"]',
+      "",
+    ].join("\n");
+    writeFileSync(codexPath, original, "utf8");
+
+    const env: NodeJS.ProcessEnv = { HOME: home, CODEX_HOME: codexDir };
+
+    // Install
+    const installed = runSetup({ agents: ["codex"], home, env, os: "linux" });
+    expect(installed[0]?.action).toBe("installed");
+    expect(installed[0]?.backupPath).toBe(`${codexPath}.bak`);
+    const afterInstall = readFileSync(codexPath, "utf8");
+    expect(afterInstall).toContain("# Top-level user comment");
+    expect(afterInstall).toContain("# Another comment");
+    expect(afterInstall.indexOf('model = "gpt-5"')).toBeLessThan(
+      afterInstall.indexOf('approval_policy = "on-request"'),
+    );
+    expect(afterInstall).toContain("[mcp_servers.other]");
+    expect(afterInstall).toContain("[mcp_servers.actos]");
+
+    // Update preserves original .bak and creates a timestamped backup
+    const updated = runSetup({ agents: ["codex"], readOnly: true, home, env, os: "linux" });
+    expect(updated[0]?.action).toBe("updated");
+    expect(updated[0]?.backupPath).not.toBe(`${codexPath}.bak`);
+    expect(updated[0]?.backupPath?.endsWith(".bak")).toBe(true);
+    expect(readFileSync(`${codexPath}.bak`, "utf8")).toBe(original);
+
+    // Uninstall removes only actos section and keeps comments & other server intact
+    const removed = runSetup({ agents: ["codex"], uninstall: true, home, env, os: "linux" });
+    expect(removed[0]?.action).toBe("uninstalled");
+    const afterUninstall = readFileSync(codexPath, "utf8");
+    expect(afterUninstall).toContain("# Top-level user comment");
+    expect(afterUninstall).toContain("# Another comment");
+    expect(afterUninstall).toContain("[mcp_servers.other]");
+    expect(afterUninstall).not.toContain("[mcp_servers.actos]");
+  });
+
+  it("prunes empty [mcp_servers] header on TOML uninstall when no servers remain", () => {
+    const home = makeTempDir();
+    const codexDir = join(home, ".codex");
+    mkdirSync(codexDir, { recursive: true });
+    const codexPath = join(codexDir, "config.toml");
+    writeFileSync(
+      codexPath,
+      [
+        "# User config",
+        'model = "gpt-5"',
+        "",
+        "[mcp_servers]",
+        "",
+        "[mcp_servers.actos]",
+        'command = "npx"',
+        'args = ["-y", "@actos-dev/mcp"]',
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const env: NodeJS.ProcessEnv = { HOME: home, CODEX_HOME: codexDir };
+    const removed = runSetup({ agents: ["codex"], uninstall: true, home, env, os: "linux" });
+    expect(removed[0]?.action).toBe("uninstalled");
+    const after = readFileSync(codexPath, "utf8");
+    expect(after).toContain("# User config");
+    expect(after).toContain('model = "gpt-5"');
+    expect(after).not.toContain("[mcp_servers]");
+    expect(after).not.toContain("[mcp_servers.actos]");
+  });
+
+  it("emits npx.cmd on Windows and treats reordered JSON keys as unchanged", () => {
+    expect(buildServerCommand({ os: "win32" })).toEqual({
+      command: "npx.cmd",
+      args: ["-y", "@actos-dev/mcp"],
+    });
+
+    const home = makeTempDir();
+    const cursorDir = join(home, ".cursor");
+    mkdirSync(cursorDir, { recursive: true });
+    writeFileSync(
+      join(cursorDir, "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          actos: {
+            args: ["-y", "@actos-dev/mcp"],
+            command: "npx",
+          },
+        },
+      }),
+      "utf8",
+    );
+    const res = runSetup({
+      agents: ["cursor"],
+      home,
+      env: { HOME: home },
+      os: "linux",
+    });
+    expect(res[0]?.action).toBe("unchanged");
   });
 });

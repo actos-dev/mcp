@@ -206,6 +206,17 @@ async function runStdio(args: ParsedArgs): Promise<void> {
   await server.connect(transport);
 }
 
+const ALLOWED_LOCAL_ORIGINS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+function isAllowedOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    return ALLOWED_LOCAL_ORIGINS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 async function runHttp(args: ParsedArgs, port: number): Promise<void> {
   const config = resolveConfig(toConfigOverrides(args));
   const sessions = new Map<string, StreamableHTTPServerTransport>();
@@ -229,6 +240,13 @@ async function runHttp(args: ParsedArgs, port: number): Promise<void> {
     if (url.pathname !== "/mcp") {
       res.writeHead(404, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "Not found. Use /mcp or /health." }));
+      return;
+    }
+
+    const originHeader = req.headers.origin;
+    if (typeof originHeader === "string" && !isAllowedOrigin(originHeader)) {
+      res.writeHead(403, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "Forbidden origin (localhost only)." }));
       return;
     }
 
@@ -286,6 +304,7 @@ async function runHttp(args: ParsedArgs, port: number): Promise<void> {
       void transport.close();
     }
     sessions.clear();
+    httpServer.closeAllConnections?.();
     httpServer.close(() => process.exit(0));
   };
   process.once("SIGINT", shutdown);

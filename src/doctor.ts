@@ -78,7 +78,7 @@ export async function runDoctor(
   });
 
   const client = new Actos({
-    apiKey: config.apiKey,
+    apiKey: config.apiKey ?? "",
     baseUrl: config.apiUrl,
     userAgent: `actos-mcp/${VERSION}`,
     fetch: overrides.fetch,

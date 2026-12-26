@@ -9,5 +9,5 @@
   "repository": "https://github.com/actos-dev/mcp",
   "homepage": "https://actos.com.tr",
   "license": "Apache-2.0",
-  "mcpServers": "../.mcp.json"
+  "mcpServers": "./.mcp.json"
 }

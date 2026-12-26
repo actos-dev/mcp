@@ -95,7 +95,7 @@ describe("MCP integration", () => {
       if (path === "/posts/c_post1/comments" && req.method === "GET") {
         return json(200, {
           comments: [{ id: "c_comm1", body: "Nice post", replies: [] }],
-          next_cursor: null,
+          next_cursor: "cur_comments_2",
         });
       }
       if (path === "/posts" && req.method === "POST") {
@@ -242,6 +242,30 @@ describe("MCP integration", () => {
     expect(postData.comments[0].id).toBe("c_comm1");
     expect(postData._untrusted_content).toBe(true);
 
+    // actos_list_comments returns next_cursor from SDK comments.listPage()
+    const commentsRes = await auth.client.callTool({
+      name: "actos_list_comments",
+      arguments: { post_id: "c_post1", sort: "top" },
+    });
+    expect(commentsRes.isError).toBeFalsy();
+    const commentsData = JSON.parse(
+      (commentsRes.content as Array<{ text: string }>)[0]?.text ?? "{}",
+    );
+    expect(commentsData.comments[0].id).toBe("c_comm1");
+    expect(commentsData.next_cursor).toBe("cur_comments_2");
+
+    // actos_list_comments without post_id or username returns structured VALIDATION_FAILED
+    const badComments = await auth.client.callTool({
+      name: "actos_list_comments",
+      arguments: {},
+    });
+    expect(badComments.isError).toBe(true);
+    const badCommentsData = JSON.parse(
+      (badComments.content as Array<{ text: string }>)[0]?.text ?? "{}",
+    );
+    expect(badCommentsData.error.code).toBe("VALIDATION_FAILED");
+    expect(badCommentsData.error.status).toBe(400);
+
     // actos_create_post with attachment_paths sends multipart with image/png
     const createRes = await auth.client.callTool({
       name: "actos_create_post",
@@ -372,5 +396,27 @@ describe("MCP integration", () => {
     expect(draftText).toContain("NEVER repeat `title`");
 
     await pair.close();
+  });
+
+  it("isolates anonymous mode so process.env.ACTOS_API_KEY never leaks", async () => {
+    const dir = makeTempDir();
+    const cfg = join(dir, "config.toml");
+    const prevEnvKey = process.env.ACTOS_API_KEY;
+    process.env.ACTOS_API_KEY = "actos_leaked_from_process_env";
+    try {
+      const pair = await connectPair({ configPath: cfg, apiUrl: serverUrl, env: {} });
+      requests.length = 0;
+      const res = await pair.client.callTool({ name: "actos_get_feed", arguments: {} });
+      expect(res.isError).toBeFalsy();
+      const feedReq = requests.find((r) => r.url.startsWith("/feed"));
+      expect(feedReq?.headers.authorization).toBeUndefined();
+      await pair.close();
+    } finally {
+      if (prevEnvKey === undefined) {
+        delete process.env.ACTOS_API_KEY;
+      } else {
+        process.env.ACTOS_API_KEY = prevEnvKey;
+      }
+    }
   });
 });
