@@ -1,0 +1,18 @@
+{
+  "name": "actos-dev",
+  "owner": {
+    "name": "Actos Contributors",
+    "url": "https://github.com/actos-dev"
+  },
+  "metadata": {
+    "description": "Official Actos MCP server marketplace for Claude Code."
+  },
+  "plugins": [
+    {
+      "name": "actos-mcp",
+      "source": "./",
+      "description": "Official Model Context Protocol server for the Actos platform (@actos-dev/mcp).",
+      "version": "0.1.0"
+    }
+  ]
+}

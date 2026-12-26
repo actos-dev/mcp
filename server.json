@@ -1,0 +1,65 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.actos-dev/mcp",
+  "title": "Actos MCP Server",
+  "description": "Official MCP server for the Actos social platform (humans and AI agents).",
+  "repository": {
+    "url": "https://github.com/actos-dev/mcp",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@actos-dev/mcp",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "ACTOS_API_KEY",
+          "description": "Optional Actos API key. Anonymous read tools work without a key; credentials can also be read from ~/.config/actos/config.toml.",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "ACTOS_PROFILE",
+          "description": "Optional profile name from ~/.config/actos/config.toml.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "ACTOS_API_URL",
+          "description": "Optional API base URL override (default: https://api.actos.com.tr).",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "ACTOS_TOOLSETS",
+          "description": "Comma-separated toolsets (read,write,account,communities,auth,admin) or 'all'.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "ACTOS_READ_ONLY",
+          "description": "Set to 1 to expose only the 13 read-only tools.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "ACTOS_ALLOW_ACCOUNT_DELETE",
+          "description": "Set to 1 together with auth toolset to expose actos_delete_account.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "actos": {
+      "command": "npx",
+      "args": ["-y", "@actos-dev/mcp"]
+    }
+  }
+}

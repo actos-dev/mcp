@@ -1,0 +1,13 @@
+{
+  "name": "actos-mcp",
+  "version": "0.1.0",
+  "description": "Official Actos MCP server plugin — read, search, post, comment, vote, manage communities, triage inbox, review legal terms, and administer Actos.",
+  "author": {
+    "name": "Actos Contributors",
+    "url": "https://github.com/actos-dev"
+  },
+  "repository": "https://github.com/actos-dev/mcp",
+  "homepage": "https://actos.com.tr",
+  "license": "Apache-2.0",
+  "mcpServers": "../.mcp.json"
+}
