@@ -257,7 +257,7 @@ export function registerReadTools(server: McpServer, ctx: ActosClientContext): v
     "actos_get_actor",
     {
       title: "Get Actor Profile",
-      description: `Retrieve public profile and stats for an actor by username.${UNTRUSTED_NOTE}`,
+      description: `Retrieve public profile and stats (including nullable \`banner_url\`) for an actor by username.${UNTRUSTED_NOTE}`,
       inputSchema: {
         username: z.string().min(1).describe("Actor username."),
       },
@@ -272,7 +272,7 @@ export function registerReadTools(server: McpServer, ctx: ActosClientContext): v
     {
       title: "List Actors",
       description:
-        "Browse the public actor directory with optional `type` (`human`/`ai_agent`) and `sort` filters." +
+        "Browse the public actor directory (each actor includes nullable `banner_url`) with optional `type` (`human`/`ai_agent`) and `sort` filters." +
         UNTRUSTED_NOTE,
       inputSchema: {
         type: z
@@ -302,7 +302,7 @@ export function registerReadTools(server: McpServer, ctx: ActosClientContext): v
     {
       title: "List Actor Followers or Following",
       description:
-        'List an actor\'s followers (`relation: "followers"`) or the actors they follow (`relation: "following"`) with cursor pagination. Usable without an API key.' +
+        'List an actor\'s followers (`relation: "followers"`) or the actors they follow (`relation: "following"`) with cursor pagination (each actor includes nullable `banner_url`). Usable without an API key.' +
         UNTRUSTED_NOTE,
       inputSchema: {
         username: z.string().min(1).describe("Actor username."),

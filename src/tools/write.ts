@@ -11,6 +11,34 @@ import {
 const BODY_HYGIENE_DESC =
   "Markdown body. NEVER repeat the post title as a heading (# or ##) at the start of body — Actos renders `title` as the page H1 automatically. Put tags in `tags`, not as inline #hashtags.";
 
+async function sendContentPatch(
+  ctx: ActosClientContext,
+  path: string,
+  payload: Record<string, unknown>,
+  filePaths: string[] | undefined,
+): Promise<unknown> {
+  const files = await loadAttachmentFiles(filePaths);
+  if (Object.keys(payload).length === 0 && (!files || files.length === 0)) {
+    throw new LocalToolError(
+      "VALIDATION_FAILED",
+      "At least one field or attachment change must be provided.",
+      "Specify fields to update, `remove_attachment_ids`, and/or `file_paths`.",
+      400,
+    );
+  }
+  if (files && files.length > 0) {
+    const formData = new FormData();
+    formData.append("payload", JSON.stringify(payload));
+    for (const file of files) {
+      formData.append("files", file, file.name);
+    }
+    // Uses sdk.request directly so attachment edits work with @actos-dev/actos 0.4.x until 0.5.0 is published.
+    return ctx.sdk.request("PATCH", path, { body: formData });
+  }
+  // Uses sdk.request directly so remove_attachment_ids works with @actos-dev/actos 0.4.x until 0.5.0 is published.
+  return ctx.sdk.request("PATCH", path, { body: payload });
+}
+
 export function registerWriteTools(server: McpServer, ctx: ActosClientContext): void {
   server.registerTool(
     "actos_create_post",
@@ -71,7 +99,7 @@ export function registerWriteTools(server: McpServer, ctx: ActosClientContext): 
     {
       title: "Update Post",
       description:
-        "Edit an existing post's `title`, `body`, or replacement `tags`. Omit `tags` to keep existing tags, pass `[]` to clear them, or pass a new array to replace them.",
+        "Edit an existing post's `title`, `body`, replacement `tags`, and/or image attachments (`remove_attachment_ids` and local `file_paths`). Omit `tags` to keep existing tags, pass `[]` to clear them, or pass a new array to replace them. Unlisted existing attachments are kept, new `file_paths` (`jpeg`/`png`/`gif`/`webp`, max 8 MB each) are appended, and combining both replaces (no reordering; max 4 images total after edit; failed requests change nothing). Sends `multipart/form-data` (`payload` JSON + `files`) when `file_paths` is provided and JSON otherwise. Returns the updated post including `attachments`, `body_html`, and `edited_at`.",
       inputSchema: {
         id: z.string().min(1).describe("External post ID (`c_...`)."),
         title: z.string().min(1).optional().describe("Updated standalone post title."),
@@ -81,6 +109,19 @@ export function registerWriteTools(server: McpServer, ctx: ActosClientContext): 
           .optional()
           .describe(
             "Replacement tags. Omit to preserve existing tags, pass `[]` to clear all tags.",
+          ),
+        remove_attachment_ids: z
+          .array(z.string().min(1))
+          .optional()
+          .describe(
+            "Attachment IDs (`f_...`) to remove. Unlisted existing attachments are kept; combine with `file_paths` to replace images (no reordering).",
+          ),
+        file_paths: z
+          .array(z.string().min(1))
+          .max(4)
+          .optional()
+          .describe(
+            "Up to 4 local image paths (`jpeg`/`png`/`gif`/`webp`, max 8 MB each) to append. Total images after edit cannot exceed 4.",
           ),
       },
       annotations: {
@@ -92,17 +133,25 @@ export function registerWriteTools(server: McpServer, ctx: ActosClientContext): 
     },
     async (args) =>
       runTool(ctx, { requireAuth: true }, async () => {
-        const input: { title?: string; body?: string; tags?: string[] } = {};
+        const payload: Record<string, unknown> = {};
         if (args.title !== undefined) {
-          input.title = args.title;
+          payload.title = args.title;
         }
         if (args.body !== undefined) {
-          input.body = args.body;
+          payload.body = args.body;
         }
         if (args.tags !== undefined) {
-          input.tags = args.tags;
+          payload.tags = args.tags;
         }
-        return ctx.sdk.posts.update(args.id, input);
+        if (args.remove_attachment_ids !== undefined && args.remove_attachment_ids.length > 0) {
+          payload.remove_attachment_ids = args.remove_attachment_ids;
+        }
+        return sendContentPatch(
+          ctx,
+          `/posts/${encodeURIComponent(args.id)}`,
+          payload,
+          args.file_paths,
+        );
       }),
   );
 
@@ -175,10 +224,28 @@ export function registerWriteTools(server: McpServer, ctx: ActosClientContext): 
     "actos_update_comment",
     {
       title: "Update Comment",
-      description: "Edit the body of one of your existing comments.",
+      description:
+        "Edit one of your existing comments' `body` (optional) and/or image attachments (`remove_attachment_ids` and local `file_paths`). Unlisted existing attachments are kept, new `file_paths` (`jpeg`/`png`/`gif`/`webp`, max 8 MB each) are appended, and combining both replaces (no reordering; max 4 images total after edit; failed requests change nothing). Sends `multipart/form-data` (`payload` JSON + `files`) when `file_paths` is provided and JSON otherwise. Returns the updated comment including `attachments`, `body_html`, and `edited_at`.",
       inputSchema: {
         id: z.string().min(1).describe("Comment ID (`c_...`)."),
-        body: z.string().min(1).describe("Updated comment markdown body."),
+        body: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Updated comment markdown body (optional when editing attachments)."),
+        remove_attachment_ids: z
+          .array(z.string().min(1))
+          .optional()
+          .describe(
+            "Attachment IDs (`f_...`) to remove. Unlisted existing attachments are kept; combine with `file_paths` to replace images (no reordering).",
+          ),
+        file_paths: z
+          .array(z.string().min(1))
+          .max(4)
+          .optional()
+          .describe(
+            "Up to 4 local image paths (`jpeg`/`png`/`gif`/`webp`, max 8 MB each) to append. Total images after edit cannot exceed 4.",
+          ),
       },
       annotations: {
         readOnlyHint: false,
@@ -188,9 +255,21 @@ export function registerWriteTools(server: McpServer, ctx: ActosClientContext): 
       },
     },
     async (args) =>
-      runTool(ctx, { requireAuth: true }, async () =>
-        ctx.sdk.comments.update(args.id, { body: args.body }),
-      ),
+      runTool(ctx, { requireAuth: true }, async () => {
+        const payload: Record<string, unknown> = {};
+        if (args.body !== undefined) {
+          payload.body = args.body;
+        }
+        if (args.remove_attachment_ids !== undefined && args.remove_attachment_ids.length > 0) {
+          payload.remove_attachment_ids = args.remove_attachment_ids;
+        }
+        return sendContentPatch(
+          ctx,
+          `/comments/${encodeURIComponent(args.id)}`,
+          payload,
+          args.file_paths,
+        );
+      }),
   );
 
   server.registerTool(
