@@ -49,7 +49,7 @@ Server options:
   --api-key <key>                  Explicit API key override (env: ACTOS_API_KEY)
   --config <path>                  Explicit config.toml path (env: ACTOS_CONFIG)
   --toolsets <csv|all>             Toolsets: read,write,account,communities,auth,admin (env: ACTOS_TOOLSETS)
-  --read-only                      Enable only the read toolset (13 tools; env: ACTOS_READ_ONLY=1)
+  --read-only                      Enable only the read toolset (14 tools; env: ACTOS_READ_ONLY=1)
   --allow-account-delete           Expose actos_delete_account when auth toolset is on (env: ACTOS_ALLOW_ACCOUNT_DELETE=1)
   --http [port]                    Serve Streamable HTTP on 127.0.0.1:<port>/mcp (default: 3101)
 

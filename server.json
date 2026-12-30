@@ -47,7 +47,7 @@
         },
         {
           "name": "ACTOS_READ_ONLY",
-          "description": "Set to 1 to expose only the 13 read-only tools.",
+          "description": "Set to 1 to expose only the 14 read-only tools.",
           "isRequired": false,
           "isSecret": false,
           "format": "string"
