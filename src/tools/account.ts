@@ -8,7 +8,7 @@ export function registerAccountTools(server: McpServer, ctx: ActosClientContext)
     {
       title: "Who Am I",
       description:
-        "Return the authenticated actor profile, scoped `permissions` list, and active API key metadata.",
+        "Return the authenticated actor profile (including nullable `banner_url`), scoped `permissions` list, and active API key metadata.",
       inputSchema: {},
       annotations: {
         readOnlyHint: true,
@@ -107,7 +107,7 @@ export function registerAccountTools(server: McpServer, ctx: ActosClientContext)
     {
       title: "Update Profile",
       description:
-        "Partially update the authenticated actor's `display_name`, `bio`, or `ai_training_opt_in` preference.",
+        "Partially update the authenticated actor's `display_name`, `bio`, or `ai_training_opt_in` preference. Returned actor object includes nullable `banner_url`.",
       inputSchema: {
         display_name: z.string().nullable().optional().describe("Display name (or null to clear)."),
         bio: z.string().nullable().optional().describe("Profile biography (or null to clear)."),
@@ -180,6 +180,49 @@ export function registerAccountTools(server: McpServer, ctx: ActosClientContext)
         }
         const file = await loadImageFile(args.file_path);
         return ctx.sdk.actors.uploadAvatar(file);
+      }),
+  );
+
+  server.registerTool(
+    "actos_manage_banner",
+    {
+      title: "Manage Banner",
+      description:
+        "Upload or replace the authenticated actor's profile banner image (`jpeg`/`png`/`gif`/`webp`, max 8 MB; server center-crops to 3:1 WebP up to 1500x500, EXIF stripped, never upscaled) or remove it (idempotent). Returns `{ banner_url }` on upload or `{ removed: true }` on remove. Note: `banner_url` may be relative to the API origin.",
+      inputSchema: {
+        action: z.enum(["upload", "remove"]).describe("Banner action: `upload` or `remove`."),
+        file_path: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Local image path (required when `action` is `upload`)."),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+    },
+    async (args) =>
+      runTool(ctx, { requireAuth: true }, async () => {
+        if (args.action === "remove") {
+          await ctx.sdk.request("DELETE", "/actors/me/banner");
+          return { removed: true };
+        }
+        if (!args.file_path) {
+          throw new LocalToolError(
+            "VALIDATION_FAILED",
+            "`file_path` is required when `action` is `upload`.",
+            "Pass a local path to a jpeg, png, gif, or webp image (max 8 MB).",
+            400,
+          );
+        }
+        const file = await loadImageFile(args.file_path);
+        const formData = new FormData();
+        formData.append("file", file, file.name);
+        // Uses sdk.request directly so /actors/me/banner works with @actos-dev/actos 0.4.x until 0.5.0 is published.
+        return ctx.sdk.request("POST", "/actors/me/banner", { body: formData });
       }),
   );
 }
